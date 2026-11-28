@@ -3,7 +3,6 @@ import logging
 import os
 import sys
 import tkinter as tk
-from datetime import datetime
 from tkinter import messagebox, ttk
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
@@ -13,6 +12,7 @@ import db  # noqa: E402
 import services  # noqa: E402
 
 # ---- Тема: тёмно-индиго меню, фиолетовые плоские кнопки ----
+# Цвета заданы константами, чтобы менять оформление в одном месте.
 SIDEBAR = "#2B2D5B"
 SIDEBAR_HOVER = "#3C3F7E"
 ACCENT = "#6C5CE7"
@@ -44,6 +44,7 @@ class FlatButton(tk.Button):
 
 
 def setup_style(root):
+    """Цвета и шрифты таблиц ttk (тема clam)."""
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure("Fit.Treeview", rowheight=32, font=(FONT, 10), background=CARD,
@@ -51,6 +52,12 @@ def setup_style(root):
     style.configure("Fit.Treeview.Heading", font=(FONT, 10, "bold"), background="#E4E5F4",
                     foreground=TEXT, relief="flat", padding=6)
     style.map("Fit.Treeview", background=[("selected", ACCENT)], foreground=[("selected", "white")])
+
+
+def make_entry(parent, width=30, secret=False):
+    """Поле ввода в стиле приложения (тонкая рамка, акцент при фокусе)."""
+    return tk.Entry(parent, width=width, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
+                    highlightcolor=ACCENT, font=(FONT, 11), show="•" if secret else "")
 
 
 def make_table(parent, columns):
@@ -69,137 +76,139 @@ def make_table(parent, columns):
 
 
 # ======================================================================= DIALOGS
-class ClientDialog(tk.Toplevel):
+class BaseDialog(tk.Toplevel):
+    """Общая основа окон-форм: заголовок, поля, строка ошибки, кнопки.
+
+    Наследник создаёт поля через add_entry / add_combo и реализует collect():
+    он возвращает результат on_save(...) - текст ошибки или None (тогда окно закрывается).
+    """
+
+    def __init__(self, parent, title, on_save, submit_text="Сохранить"):
+        super().__init__(parent)
+        self.title(title)
+        self.configure(bg=CARD)
+        self.resizable(False, False)
+        self.on_save = on_save
+        self.fields_frame = tk.Frame(self, bg=CARD)
+        self.fields_frame.pack(padx=20, pady=(6, 0))
+        self.error = tk.Label(self, text="", bg=CARD, fg=DANGER, font=(FONT, 9))
+        self.error.pack(anchor="w", padx=20, pady=(8, 0))
+        buttons = tk.Frame(self, bg=CARD)
+        buttons.pack(fill="x", padx=20, pady=16)
+        FlatButton(buttons, submit_text, self.submit).pack(side="left")
+        FlatButton(buttons, "Отмена", self.destroy, "ghost").pack(side="left", padx=8)
+        self.after(10, self.center_over_parent)
+
+    def center_over_parent(self):
+        """Показывает окно по центру главного окна."""
+        top = self.master.winfo_toplevel()
+        left = top.winfo_rootx() + (top.winfo_width() - self.winfo_width()) // 2
+        upper = top.winfo_rooty() + (top.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(left, 0)}+{max(upper, 0)}")
+
+    def _label(self, text):
+        tk.Label(self.fields_frame, text=text, bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", pady=(10, 2))
+
+    def add_entry(self, text, value="", secret=False):
+        """Подпись + поле ввода; возвращает Entry."""
+        self._label(text)
+        entry = make_entry(self.fields_frame, 36, secret)
+        entry.insert(0, value)
+        entry.pack()
+        return entry
+
+    def add_combo(self, text, values):
+        """Подпись + выпадающий список; возвращает Combobox."""
+        self._label(text)
+        combo = ttk.Combobox(self.fields_frame, state="readonly", width=34, font=(FONT, 10), values=values)
+        combo.pack()
+        combo.current(0)
+        return combo
+
+    def collect(self):
+        """Переопределяется: вызывает self.on_save(...) со значениями полей."""
+        raise NotImplementedError
+
+    def submit(self):
+        """Кнопка «Сохранить»: показать ошибку или закрыть окно."""
+        err = self.collect()
+        if err:
+            self.error.config(text=err)
+        else:
+            self.destroy()
+
+
+class ClientDialog(BaseDialog):
     """Окно добавления / изменения клиента."""
 
     def __init__(self, parent, client, on_save):
-        super().__init__(parent)
-        self.title("Изменить клиента" if client else "Новый клиент")
-        self.configure(bg=CARD)
-        self.resizable(False, False)
-        self.on_save = on_save
-        tk.Label(self, text="ФИО", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(16, 2))
-        self.fio = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.fio.pack(padx=20)
-        tk.Label(self, text="Телефон", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.phone = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.phone.pack(padx=20)
-        if client:
-            self.fio.insert(0, client["fio"])
-            self.phone.insert(0, client["phone"])
-        self.error = tk.Label(self, text="", bg=CARD, fg=DANGER, font=(FONT, 9))
-        self.error.pack(anchor="w", padx=20, pady=(8, 0))
-        bar = tk.Frame(self, bg=CARD)
-        bar.pack(fill="x", padx=20, pady=16)
-        FlatButton(bar, "Сохранить", self.submit).pack(side="left")
-        FlatButton(bar, "Отмена", self.destroy, "ghost").pack(side="left", padx=8)
+        super().__init__(parent, "Изменить клиента" if client else "Новый клиент", on_save)
+        self.fio = self.add_entry("ФИО", client["fio"] if client else "")
+        self.phone = self.add_entry("Телефон", client["phone"] if client else "")
 
-    def submit(self):
-        err = self.on_save(self.fio.get(), self.phone.get())
-        if err:
-            self.error.config(text=err)
-        else:
-            self.destroy()
+    def collect(self):
+        return self.on_save(self.fio.get(), self.phone.get())
 
 
-class RegisterDialog(tk.Toplevel):
+class RegisterDialog(BaseDialog):
     """Окно регистрации клиента."""
 
     def __init__(self, parent, on_save):
-        super().__init__(parent)
-        self.title("Регистрация")
-        self.configure(bg=CARD)
-        self.resizable(False, False)
-        self.on_save = on_save
-        tk.Label(self, text="ФИО", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(16, 2))
-        self.fio = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.fio.pack(padx=20)
-        tk.Label(self, text="Телефон", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.phone = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.phone.pack(padx=20)
-        tk.Label(self, text="Логин", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.login = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.login.pack(padx=20)
-        tk.Label(self, text="Пароль (от 6 символов)", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.password = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11), show="•")
-        self.password.pack(padx=20)
-        self.error = tk.Label(self, text="", bg=CARD, fg=DANGER, font=(FONT, 9))
-        self.error.pack(anchor="w", padx=20, pady=(8, 0))
-        bar = tk.Frame(self, bg=CARD)
-        bar.pack(fill="x", padx=20, pady=16)
-        FlatButton(bar, "Зарегистрироваться", self.submit).pack(side="left")
-        FlatButton(bar, "Отмена", self.destroy, "ghost").pack(side="left", padx=8)
+        super().__init__(parent, "Регистрация", on_save, "Зарегистрироваться")
+        self.fio = self.add_entry("ФИО")
+        self.phone = self.add_entry("Телефон")
+        self.login = self.add_entry("Логин")
+        self.password = self.add_entry("Пароль (от 6 символов)", secret=True)
 
-    def submit(self):
-        err = self.on_save(self.login.get().strip(), self.password.get(), self.fio.get(), self.phone.get())
-        if err:
-            self.error.config(text=err)
-        else:
-            self.destroy()
+    def collect(self):
+        return self.on_save(self.login.get().strip(), self.password.get(), self.fio.get(), self.phone.get())
 
 
-class ClassDialog(tk.Toplevel):
+class ClassDialog(BaseDialog):
     """Окно добавления / изменения занятия."""
 
     def __init__(self, parent, cls, on_save):
-        super().__init__(parent)
-        self.title("Изменить занятие" if cls else "Новое занятие")
-        self.configure(bg=CARD)
-        self.resizable(False, False)
-        self.on_save = on_save
+        super().__init__(parent, "Изменить занятие" if cls else "Новое занятие", on_save)
         self.trainers = db.get_trainers()
         self.halls = db.get_halls()
-        tk.Label(self, text="Название", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(16, 2))
-        self.title_entry = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.title_entry.pack(padx=20)
-        tk.Label(self, text="Дата (ГГГГ-ММ-ДД)", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.date = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.date.pack(padx=20)
-        tk.Label(self, text="Время (ЧЧ:ММ)", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.time = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.time.pack(padx=20)
-        tk.Label(self, text="Длительность, мин", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.duration = tk.Entry(self, width=36, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
-        self.duration.pack(padx=20)
-        tk.Label(self, text="Тренер", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.trainer = ttk.Combobox(self, state="readonly", width=34, font=(FONT, 10),
-                                    values=[f'{t["name"]} — {t["specialization"]}' for t in self.trainers])
-        self.trainer.pack(padx=20)
-        tk.Label(self, text="Зал", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w", padx=20, pady=(10, 2))
-        self.hall = ttk.Combobox(self, state="readonly", width=34, font=(FONT, 10),
-                                 values=[f'{h["number"]} (мест: {h["capacity"]})' for h in self.halls])
-        self.hall.pack(padx=20)
-        self.trainer.current(0)
-        self.hall.current(0)
-        self.duration.insert(0, "60")
+        starts = cls["starts_at"] if cls else ""
+        self.title_entry = self.add_entry("Название", cls["title"] if cls else "")
+        self.date = self.add_entry("Дата (ГГГГ-ММ-ДД)", starts[:10])
+        self.time = self.add_entry("Время (ЧЧ:ММ)", starts[11:])
+        self.duration = self.add_entry("Длительность, мин", str(cls["duration"]) if cls else "60")
+        self.trainer = self.add_combo("Тренер", [f'{t["name"]} — {t["specialization"]}' for t in self.trainers])
+        self.hall = self.add_combo("Зал", [f'{h["number"]} (мест: {h["capacity"]})' for h in self.halls])
         if cls:
-            self.title_entry.insert(0, cls["title"])
-            self.date.insert(0, cls["starts_at"][:10])
-            self.time.insert(0, cls["starts_at"][11:])
-            self.duration.delete(0, "end")
-            self.duration.insert(0, str(cls["duration"]))
+            # выбираем в списках текущие значения занятия
             self.trainer.current([t["id"] for t in self.trainers].index(cls["trainer_id"]))
             self.hall.current([h["id"] for h in self.halls].index(cls["hall_id"]))
-        self.error = tk.Label(self, text="", bg=CARD, fg=DANGER, font=(FONT, 9))
-        self.error.pack(anchor="w", padx=20, pady=(8, 0))
-        bar = tk.Frame(self, bg=CARD)
-        bar.pack(fill="x", padx=20, pady=16)
-        FlatButton(bar, "Сохранить", self.submit).pack(side="left")
-        FlatButton(bar, "Отмена", self.destroy, "ghost").pack(side="left", padx=8)
 
-    def submit(self):
-        data = {"title": self.title_entry.get(), "duration": self.duration.get(),
+    def collect(self):
+        form = {"title": self.title_entry.get(), "duration": self.duration.get(),
                 "starts_at": self.date.get().strip() + " " + self.time.get().strip(),
                 "trainer_id": str(self.trainers[self.trainer.current()]["id"]),
                 "hall_id": str(self.halls[self.hall.current()]["id"])}
-        err = self.on_save(data)
-        if err:
-            self.error.config(text=err)
-        else:
-            self.destroy()
+        return self.on_save(form)
 
 
 # ========================================================================= VIEWS
+def selected_id(tree, what):
+    """id выбранной строки таблицы или None (с подсказкой, что нужно выбрать)."""
+    sel = tree.selection()
+    if not sel:
+        messagebox.showwarning("FitTime", f"Выберите {what} в списке")
+        return None
+    return int(sel[0])
+
+
+def show_result(title, ok, msg):
+    """Показывает результат операции: информация при успехе, ошибка при отказе."""
+    if ok:
+        messagebox.showinfo(title, msg)
+    else:
+        messagebox.showerror(title, msg)
+
+
 class ScheduleView(tk.Frame):
     """Расписание: клиент записывается, администратор управляет занятиями."""
     COLUMNS = [("when", "Дата и время", 150), ("title", "Занятие", 230), ("trainer", "Тренер", 160),
@@ -213,56 +222,41 @@ class ScheduleView(tk.Frame):
         frame.pack(fill="both", expand=True, pady=12)
         self.tree.tag_configure("mine", background=MINE_ROW)
         role = app.user["role"]
-        bar = tk.Frame(self, bg=BG)
-        bar.pack(fill="x")
+        buttons = tk.Frame(self, bg=BG)
+        buttons.pack(fill="x")
         if auth.can(role, "book"):
-            FlatButton(bar, "✔  Записаться", self.on_book).pack(side="left")
-            tk.Label(bar, text="  Занятия, на которые вы записаны, выделены цветом",
+            FlatButton(buttons, "✔  Записаться", self.on_book).pack(side="left")
+            tk.Label(buttons, text="  Занятия, на которые вы записаны, выделены цветом",
                      bg=BG, fg=MUTED, font=(FONT, 9)).pack(side="left")
         if auth.can(role, "manage_classes"):
-            FlatButton(bar, "＋  Добавить занятие", self.on_add).pack(side="left")
-            FlatButton(bar, "✎  Изменить", self.on_edit, "ghost").pack(side="left", padx=8)
-            FlatButton(bar, "✕  Удалить", self.on_delete, "danger").pack(side="left")
-        # Старый вариант (отладка), пока оставил:
-        # for c in db.get_schedule():
-        #     print(c["id"], c["title"], c["starts_at"])
-        #     tmp = c["capacity"] - c["booked"]
-        #     print("свободно:", tmp)
-        #     if tmp < 0:
-        #         print("ОШИБКА: мест меньше нуля")
+            FlatButton(buttons, "＋  Добавить занятие", self.on_add).pack(side="left")
+            FlatButton(buttons, "✎  Изменить", self.on_edit, "ghost").pack(side="left", padx=8)
+            FlatButton(buttons, "✕  Удалить", self.on_delete, "danger").pack(side="left")
         self.refresh()
 
     def refresh(self):
+        """Перечитывает данные из БД и заполняет таблицу."""
         self.tree.delete(*self.tree.get_children())
         mine = set()
         if self.app.user["client_id"]:
-            mine = {b["class_id"] for b in db.get_active_bookings_of_client(self.app.user["client_id"])}
-        data = db.get_schedule()
-        for c in data:
+            mine = {booking["class_id"]
+                    for booking in db.get_active_bookings_of_client(self.app.user["client_id"])}
+        for c in db.get_schedule():
             free = f'{c["capacity"] - c["booked"]} из {c["capacity"]}'
             tag = ("mine",) if c["id"] in mine else ()
             self.tree.insert("", "end", iid=str(c["id"]), tags=tag,
                              values=(c["starts_at"], c["title"], c["trainer"], c["hall"], c["duration"], free))
 
-    def selected_id(self):
-        sel = self.tree.selection()
-        if not sel:
-            messagebox.showwarning("FitTime", "Выберите занятие в списке")
-            return None
-        return int(sel[0])
-
     def on_book(self):
-        class_id = self.selected_id()
+        """Кнопка «Записаться»."""
+        class_id = selected_id(self.tree, "занятие")
         if class_id is None:
             return
-        ok, msg = services.book_class(self.app.user["client_id"], class_id)
-        if ok:
-            messagebox.showinfo("Запись", msg)
-        else:
-            messagebox.showerror("Запись", msg)
+        show_result("Запись", *services.book_class(self.app.user["client_id"], class_id))
         self.refresh()
 
     def save_new(self, form):
+        """Сохраняет новую запись; возвращает текст ошибки или None."""
         ok, msg = services.save_class(form)
         if ok:
             self.refresh()
@@ -270,10 +264,12 @@ class ScheduleView(tk.Frame):
         return msg
 
     def on_add(self):
+        """Кнопка «Добавить»."""
         ClassDialog(self, None, self.save_new)
 
     def on_edit(self):
-        class_id = self.selected_id()
+        """Кнопка «Изменить»."""
+        class_id = selected_id(self.tree, "занятие")
         if class_id is None:
             return
 
@@ -286,7 +282,8 @@ class ScheduleView(tk.Frame):
         ClassDialog(self, db.get_class(class_id), save)
 
     def on_delete(self):
-        class_id = self.selected_id()
+        """Кнопка «Удалить» (с подтверждением)."""
+        class_id = selected_id(self.tree, "занятие")
         if class_id is None:
             return
         if messagebox.askyesno("Удаление", "Удалить занятие и все записи на него?"):
@@ -308,20 +305,18 @@ class MyBookingsView(tk.Frame):
         self.refresh()
 
     def refresh(self):
+        """Перечитывает данные из БД и заполняет таблицу."""
         self.tree.delete(*self.tree.get_children())
-        for b in db.get_orders_by_client(self.app.user["client_id"]):
-            self.tree.insert("", "end", iid=str(b["id"]), values=(b["id"], b["title"], b["starts_at"], b["status"]))
+        for row in db.get_orders_by_client(self.app.user["client_id"]):
+            self.tree.insert("", "end", iid=str(row["id"]),
+                             values=(row["id"], row["title"], row["starts_at"], row["status"]))
 
     def on_cancel(self):
-        sel = self.tree.selection()
-        if not sel:
-            messagebox.showwarning("FitTime", "Выберите запись в списке")
+        """Кнопка «Отменить запись»."""
+        booking_id = selected_id(self.tree, "запись")
+        if booking_id is None:
             return
-        ok, msg = services.cancel_booking(int(sel[0]), self.app.user["client_id"])
-        if ok:
-            messagebox.showinfo("Запись", msg)
-        else:
-            messagebox.showerror("Запись", msg)
+        show_result("Запись", *services.cancel_booking(booking_id, self.app.user["client_id"]))
         self.refresh()
 
 
@@ -348,6 +343,7 @@ class TrainerView(tk.Frame):
                 self.tree.insert("", "end", iid=str(c["id"]), values=(c["starts_at"], c["title"], c["hall"]))
 
     def show_people(self):
+        """Заполняет список участников выбранного занятия."""
         self.people.delete(0, "end")
         sel = self.tree.selection()
         if sel:
@@ -379,26 +375,21 @@ class ClientsView(tk.Frame):
         tk.Label(self, text="Клиенты", bg=BG, fg=TEXT, font=(FONT, 18, "bold")).pack(anchor="w")
         frame, self.tree = make_table(self, self.COLUMNS)
         frame.pack(fill="both", expand=True, pady=12)
-        bar = tk.Frame(self, bg=BG)
-        bar.pack(fill="x")
-        FlatButton(bar, "＋  Добавить клиента", self.on_add).pack(side="left")
-        FlatButton(bar, "✎  Изменить", self.on_edit, "ghost").pack(side="left", padx=8)
-        FlatButton(bar, "✕  Удалить", self.on_delete, "danger").pack(side="left")
+        buttons = tk.Frame(self, bg=BG)
+        buttons.pack(fill="x")
+        FlatButton(buttons, "＋  Добавить клиента", self.on_add).pack(side="left")
+        FlatButton(buttons, "✎  Изменить", self.on_edit, "ghost").pack(side="left", padx=8)
+        FlatButton(buttons, "✕  Удалить", self.on_delete, "danger").pack(side="left")
         self.refresh()
 
     def refresh(self):
+        """Перечитывает данные из БД и заполняет таблицу."""
         self.tree.delete(*self.tree.get_children())
         for c in db.get_clients():
             self.tree.insert("", "end", iid=str(c["id"]), values=(c["id"], c["fio"], c["phone"]))
 
-    def selected_id(self):
-        sel = self.tree.selection()
-        if not sel:
-            messagebox.showwarning("FitTime", "Выберите клиента в списке")
-            return None
-        return int(sel[0])
-
     def save_new(self, fio, phone):
+        """Сохраняет новую запись; возвращает текст ошибки или None."""
         err = services.validate_client(fio, phone)
         if err:
             return err
@@ -408,10 +399,12 @@ class ClientsView(tk.Frame):
         return None
 
     def on_add(self):
+        """Кнопка «Добавить»."""
         ClientDialog(self, None, self.save_new)
 
     def on_edit(self):
-        client_id = self.selected_id()
+        """Кнопка «Изменить»."""
+        client_id = selected_id(self.tree, "клиента")
         if client_id is None:
             return
 
@@ -425,7 +418,8 @@ class ClientsView(tk.Frame):
         ClientDialog(self, db.get_client(client_id), save)
 
     def on_delete(self):
-        client_id = self.selected_id()
+        """Кнопка «Удалить» (с подтверждением)."""
+        client_id = selected_id(self.tree, "клиента")
         if client_id is None:
             return
         if messagebox.askyesno("Удаление", "Удалить клиента?"):
@@ -444,12 +438,13 @@ class LoginFrame(tk.Frame):
         card = tk.Frame(self, bg=CARD, padx=36, pady=30)
         card.place(relx=0.5, rely=0.5, anchor="center")
         tk.Label(card, text="FitTime", bg=CARD, fg=ACCENT, font=(FONT, 26, "bold")).pack()
-        tk.Label(card, text="Запись на занятия в фитнес-центре", bg=CARD, fg=MUTED, font=(FONT, 10)).pack(pady=(0, 18))
+        tk.Label(card, text="Запись на занятия в фитнес-центре", bg=CARD, fg=MUTED,
+                 font=(FONT, 10)).pack(pady=(0, 18))
         tk.Label(card, text="Логин", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w")
-        self.login = tk.Entry(card, width=30, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11))
+        self.login = make_entry(card)
         self.login.pack(pady=(2, 10))
         tk.Label(card, text="Пароль", bg=CARD, fg=TEXT, font=(FONT, 10)).pack(anchor="w")
-        self.password = tk.Entry(card, width=30, relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, font=(FONT, 11), show="•")
+        self.password = make_entry(card, secret=True)
         self.password.pack(pady=(2, 16))
         FlatButton(card, "Войти", self.submit).pack(fill="x")
         FlatButton(card, "Регистрация", self.on_register, "ghost").pack(fill="x", pady=(8, 0))
@@ -457,9 +452,11 @@ class LoginFrame(tk.Frame):
         self.login.focus_set()
 
     def submit(self):
+        """Кнопка «Войти»."""
         self.app.login(self.login.get().strip(), self.password.get())
 
     def on_register(self):
+        """Кнопка «Регистрация»: открывает окно регистрации."""
         def save(login, password, fio, phone):
             ok, msg = services.register_client(login, password, fio, phone)
             if ok:
@@ -480,10 +477,12 @@ class MainFrame(tk.Frame):
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
         tk.Label(side, text="FitTime", bg=SIDEBAR, fg="white", font=(FONT, 20, "bold")).pack(pady=(22, 2))
-        tk.Label(side, text=f'{app.user["login"]} · {role}', bg=SIDEBAR, fg="#B9BBE6", font=(FONT, 9)).pack(pady=(0, 20))
+        tk.Label(side, text=f'{app.user["login"]} · {role}', bg=SIDEBAR, fg="#B9BBE6",
+                 font=(FONT, 9)).pack(pady=(0, 20))
         self.content = tk.Frame(self, bg=BG, padx=24, pady=20)
         self.content.pack(side="left", fill="both", expand=True)
         self.nav = {}
+        # Пункты меню зависят от роли (права описаны в auth.PERMISSIONS)
         items = [("Расписание", ScheduleView)]
         if auth.can(role, "book"):
             items.append(("Мои записи", MyBookingsView))
@@ -496,7 +495,8 @@ class MainFrame(tk.Frame):
         for text, view in items:
             btn = tk.Button(side, text="   " + text, anchor="w", relief="flat", bd=0, bg=SIDEBAR, fg="white",
                             activebackground=SIDEBAR_HOVER, activeforeground="white", cursor="hand2",
-                            font=(FONT, 11), padx=12, pady=11, highlightthickness=0, command=lambda v=view, t=text: self.show(t, v))
+                            font=(FONT, 11), padx=12, pady=11, highlightthickness=0,
+                            command=lambda v=view, t=text: self.show(t, v))
             btn.pack(fill="x")
             self.nav[text] = btn
         FlatButton(side, "Выйти", app.logout, "ghost").pack(side="bottom", fill="x", padx=16, pady=18)
@@ -504,6 +504,7 @@ class MainFrame(tk.Frame):
         self.show("Расписание", ScheduleView)
 
     def show(self, text, view_class):
+        """Переключает рабочую область на выбранный экран и подсвечивает пункт меню."""
         for name, btn in self.nav.items():
             btn.config(bg=ACCENT if name == text else SIDEBAR)
         if self.view is not None:
@@ -512,6 +513,7 @@ class MainFrame(tk.Frame):
         self.view.pack(fill="both", expand=True)
 
 
+# Приложение хранит текущего пользователя (роль определяет меню и доступные кнопки).
 class FitTimeApp:
     """Приложение: переключает экран входа и главный экран."""
 
@@ -533,10 +535,12 @@ class FitTimeApp:
         self.frame.pack(fill="both", expand=True)
 
     def show_login(self):
+        """Показывает экран входа."""
         self.user = None
         self._switch(LoginFrame)
 
     def login(self, login, password):
+        """Проверяет логин и пароль, открывает главный экран. Возвращает True при успехе."""
         user = services.check_login(login, password)
         if user is None:
             messagebox.showerror("Вход", "Неверный логин или пароль")
@@ -546,6 +550,7 @@ class FitTimeApp:
         return True
 
     def logout(self):
+        """Выход: возврат на экран входа."""
         self.show_login()
 
     def on_error(self, exc_type, exc, tb):

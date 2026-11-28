@@ -19,6 +19,7 @@ def hash_password(password, salt=None):
 
 
 def verify_password(password, stored):
+    """Сравнивает пароль с сохранённым значением «соль$хеш»."""
     return hmac.compare_digest(hash_password(password, stored.split("$", 1)[0]), stored)
 
 
