@@ -429,7 +429,8 @@ class ClientsView(tk.Frame):
         if client_id is None:
             return
         if messagebox.askyesno("Удаление", "Удалить клиента?"):
-            db.delete_client(client_id)
+            if not services.delete_client(client_id):
+                messagebox.showerror("Удаление", "Нельзя удалить клиента: у него есть записи")
             self.refresh()
 
 
