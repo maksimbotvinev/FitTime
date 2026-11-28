@@ -43,6 +43,16 @@ def safe_add_client(fio, phone):
         return False
 
 
+def delete_client(client_id):
+    """Удаляет клиента. False, если у клиента есть записи (ограничение внешнего ключа)."""
+    try:
+        db.delete_client(client_id)
+        return True
+    except sqlite3.IntegrityError as e:
+        logging.error(f"Удаление клиента {client_id} невозможно: {e}")
+        return False
+
+
 def register_client(login, password, fio, phone):
     """Регистрация клиента: создаёт клиента и пользователя с ролью client."""
     err = validate_client(fio, phone)
