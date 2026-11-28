@@ -1,0 +1,20 @@
+> /home/claude/FitTime/tools/repro_bug001.py(1)<module>()
+-> """Воспроизведение BUG-001: удаление клиента, у которого есть записи (ЛР 25)."""
+(Pdb) Breakpoint 1 at /home/claude/FitTime/src/backend/db.py:62
+(Pdb) > /home/claude/FitTime/src/backend/db.py(62)execute()
+-> cur = conn.execute(sql, params)
+(Pdb) 'DELETE FROM clients WHERE id = ?'
+(Pdb) (1,)
+(Pdb)   /usr/lib/python3.12/bdb.py(600)run()
+-> exec(cmd, globals, locals)
+  <string>(1)<module>()
+  /home/claude/FitTime/tools/repro_bug001.py(13)<module>()
+-> db.delete_client(client_id)        # здесь ожидается ошибка FOREIGN KEY
+  /home/claude/FitTime/src/backend/db.py(96)delete_client()
+-> execute("DELETE FROM clients WHERE id = ?", (client_id,))
+> /home/claude/FitTime/src/backend/db.py(62)execute()
+-> cur = conn.execute(sql, params)
+(Pdb) sqlite3.IntegrityError: FOREIGN KEY constraint failed
+> /home/claude/FitTime/src/backend/db.py(62)execute()
+-> cur = conn.execute(sql, params)
+(Pdb) 
