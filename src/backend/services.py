@@ -42,7 +42,7 @@ def check_login(login, password):
 
 def validate_client(fio, phone):
     """Текст ошибки или None, если ФИО и телефон заполнены."""
-    if not fio or not phone:
+    if not (fio or "").strip() or not (phone or "").strip():
         return "Заполните ФИО и телефон"
     return None
 
@@ -129,7 +129,7 @@ def _check_client_schedule(client_id, cls):
 
 def _check_free_places(cls):
     """Есть ли свободные места в зале?"""
-    if cls["booked"] > cls["capacity"]:
+    if cls["booked"] >= cls["capacity"]:
         return "Свободных мест нет"
     return None
 
@@ -152,10 +152,14 @@ def book_class(client_id, class_id, now=None):
 
 
 def cancel_booking(booking_id, client_id=None):
-    """Отмена записи: статус меняется на «Отменена»."""
+    """Отмена записи: статус меняется на «Отменена».
+
+    Если указан client_id, отменить можно только свою запись."""
     booking = db.get_booking(booking_id)
     if booking is None:
         return False, "Запись не найдена"
+    if client_id is not None and booking["client_id"] != client_id:
+        return False, "Нельзя отменить чужую запись"
     if booking["status"] == "Отменена":
         return False, "Запись уже отменена"
     db.set_booking_status(booking_id, "Отменена")

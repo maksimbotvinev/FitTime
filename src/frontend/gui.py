@@ -249,6 +249,8 @@ class ScheduleView(tk.Frame):
 
     def on_book(self):
         """Кнопка «Записаться»."""
+        if not self.app.require("book"):
+            return
         class_id = selected_id(self.tree, "занятие")
         if class_id is None:
             return
@@ -265,10 +267,14 @@ class ScheduleView(tk.Frame):
 
     def on_add(self):
         """Кнопка «Добавить»."""
+        if not self.app.require("manage_classes"):
+            return
         ClassDialog(self, None, self.save_new)
 
     def on_edit(self):
         """Кнопка «Изменить»."""
+        if not self.app.require("manage_classes"):
+            return
         class_id = selected_id(self.tree, "занятие")
         if class_id is None:
             return
@@ -283,6 +289,8 @@ class ScheduleView(tk.Frame):
 
     def on_delete(self):
         """Кнопка «Удалить» (с подтверждением)."""
+        if not self.app.require("manage_classes"):
+            return
         class_id = selected_id(self.tree, "занятие")
         if class_id is None:
             return
@@ -313,8 +321,12 @@ class MyBookingsView(tk.Frame):
 
     def on_cancel(self):
         """Кнопка «Отменить запись»."""
+        if not self.app.require("cancel"):
+            return
         booking_id = selected_id(self.tree, "запись")
         if booking_id is None:
+            return
+        if not messagebox.askyesno("Отмена записи", "Отменить выбранную запись?"):
             return
         show_result("Запись", *services.cancel_booking(booking_id, self.app.user["client_id"]))
         self.refresh()
@@ -400,10 +412,14 @@ class ClientsView(tk.Frame):
 
     def on_add(self):
         """Кнопка «Добавить»."""
+        if not self.app.require("manage_clients"):
+            return
         ClientDialog(self, None, self.save_new)
 
     def on_edit(self):
         """Кнопка «Изменить»."""
+        if not self.app.require("manage_clients"):
+            return
         client_id = selected_id(self.tree, "клиента")
         if client_id is None:
             return
@@ -419,6 +435,8 @@ class ClientsView(tk.Frame):
 
     def on_delete(self):
         """Кнопка «Удалить» (с подтверждением)."""
+        if not self.app.require("manage_clients"):
+            return
         client_id = selected_id(self.tree, "клиента")
         if client_id is None:
             return
@@ -548,6 +566,13 @@ class FitTimeApp:
         self.user = dict(user)
         self._switch(MainFrame)
         return True
+
+    def require(self, action):
+        """Проверка права в обработчике (кнопки скрыты, но защита не должна держаться только на этом)."""
+        if auth.can(self.user["role"], action):
+            return True
+        messagebox.showerror("Доступ запрещён", "Это действие недоступно для вашей роли")
+        return False
 
     def logout(self):
         """Выход: возврат на экран входа."""
