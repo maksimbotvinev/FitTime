@@ -99,7 +99,11 @@ def select(view, iid):
 def pytest_runtest_logreport(report):
     """Записывает результат каждого теста (для отчётов): FITTIME_RESULTS=файл.json."""
     if report.when == "call" or (report.when == "setup" and (report.failed or report.skipped)):
-        _results[report.nodeid.split("::", 1)[1]] = "passed" if report.passed else "failed"
+        if hasattr(report, "wasxfail"):
+            outcome = "xfailed" if report.skipped else "xpassed"
+        else:
+            outcome = "passed" if report.passed else "failed"
+        _results[report.nodeid.split("::", 1)[1]] = outcome
 
 
 def pytest_sessionfinish(session):
