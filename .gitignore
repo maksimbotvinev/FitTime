@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+src/db/project.db
+app.log
+.coverage
+.pytest_cache/
