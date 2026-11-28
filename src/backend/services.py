@@ -1,25 +1,37 @@
-"""Бизнес-логика FitTime: запись на занятия, расписание, вход (ЛР 15-20)."""
+"""Бизнес-логика FitTime: запись на занятия, расписание, вход (ЛР 15-20, 26)."""
 import logging
 import sqlite3
 from datetime import datetime, timedelta
 
+from auth import hash_password, verify_password
 import db
-from auth import verify_password, hash_password
 
-FMT = "%Y-%m-%d %H:%M"
+FMT = "%Y-%m-%d %H:%M"          # формат даты и времени в БД и в формах
+MAX_BOOKINGS_PER_DAY = 3        # правило: не более 3 занятий в день у клиента
 logging.basicConfig(filename="app.log", level=logging.ERROR)
+
+
+# ---------------------------------------------------------------- вспомогательные
+def _parse(text):
+    """Строка 'ГГГГ-ММ-ДД ЧЧ:ММ' -> datetime."""
+    return datetime.strptime(text, FMT)
+
+
+def _overlap(start1, end1, start2, end2):
+    """Пересекаются ли два временных отрезка."""
+    return start1 < end2 and start2 < end1
 
 
 def validate_duration(minutes):
     """Длительность занятия: от 15 до 180 минут."""
     if minutes < 15:
         return False
-    elif minutes <= 180:
+    if minutes <= 180:
         return True
-    else:
-        return False
+    return False
 
 
+# ---------------------------------------------------------------- вход и клиенты
 def check_login(login, password):
     """Возвращает пользователя при верной паре логин/пароль, иначе None."""
     user = db.get_user_by_login(login)
@@ -29,17 +41,29 @@ def check_login(login, password):
 
 
 def validate_client(fio, phone):
+    """Текст ошибки или None, если ФИО и телефон заполнены."""
     if not fio or not phone:
         return "Заполните ФИО и телефон"
     return None
 
 
 def safe_add_client(fio, phone):
+    """Добавляет клиента; при сбое пишет в лог и возвращает False (ЛР 20)."""
     try:
         db.add_client(fio, phone)
         return True
-    except Exception as e:
-        logging.error(f"Ошибка добавления клиента: {e}")
+    except sqlite3.Error as err:
+        logging.error("Ошибка добавления клиента: %s", err)
+        return False
+
+
+def safe_update_client(client_id, fio, phone):
+    """Изменяет клиента; при сбое пишет в лог и возвращает False."""
+    try:
+        db.update_client(client_id, fio, phone)
+        return True
+    except sqlite3.Error as err:
+        logging.error("Ошибка изменения клиента %s: %s", client_id, err)
         return False
 
 
@@ -48,16 +72,16 @@ def delete_client(client_id):
     try:
         db.delete_client(client_id)
         return True
-    except sqlite3.IntegrityError as e:
-        logging.error(f"Удаление клиента {client_id} невозможно: {e}")
+    except sqlite3.IntegrityError as err:
+        logging.error("Удаление клиента %s невозможно: %s", client_id, err)
         return False
 
 
 def register_client(login, password, fio, phone):
     """Регистрация клиента: создаёт клиента и пользователя с ролью client."""
-    err = validate_client(fio, phone)
-    if err:
-        return False, err
+    error = validate_client(fio, phone)
+    if error:
+        return False, error
     if not login or len(password) < 6:
         return False, "Логин обязателен, пароль не короче 6 символов"
     if db.get_user_by_login(login) is not None:
@@ -67,79 +91,133 @@ def register_client(login, password, fio, phone):
     return True, "Регистрация выполнена"
 
 
-def book_class(client_id, class_id, now=None):
-    """Запись клиента на занятие. Возвращает (успех, сообщение)."""
-    now = now or datetime.now()
-    c = db.get_class(class_id)
-    if c is None:
-        return False, "Занятие не найдено"
-    if datetime.strptime(c["starts_at"], FMT) <= now:
-        return False, "Занятие уже началось"
+# ---------------------------------------------------------------- запись на занятие
+def _check_class_open(cls, now):
+    """Занятие существует и ещё не началось?"""
+    if cls is None:
+        return "Занятие не найдено"
+    if _parse(cls["starts_at"]) <= now:
+        return "Занятие уже началось"
+    return None
+
+
+def _check_client_exists(client_id):
+    """Клиент с таким id есть в базе?"""
     if db.get_client(client_id) is None:
-        return False, "Клиент не найден"
-    mine = db.get_active_bookings_of_client(client_id)
+        return "Клиент не найден"
+    return None
+
+
+def _check_client_schedule(client_id, cls):
+    """Нет дубликата записи, пересечения по времени и превышения лимита в день."""
+    start = _parse(cls["starts_at"])
+    end = start + timedelta(minutes=cls["duration"])
     same_day = 0
-    for b in mine:
-        if b["class_id"] == class_id:
-            return False, "Вы уже записаны на это занятие"
-        s1 = datetime.strptime(b["starts_at"], FMT)
-        e1 = s1 + timedelta(minutes=b["duration"])
-        s2 = datetime.strptime(c["starts_at"], FMT)
-        e2 = s2 + timedelta(minutes=c["duration"])
-        if s1 < e2 and s2 < e1:
-            return False, "Время пересекается с другой вашей записью"
-        if s1.date() == s2.date():
+    for booking in db.get_active_bookings_of_client(client_id):
+        if booking["class_id"] == cls["id"]:
+            return "Вы уже записаны на это занятие"
+        b_start = _parse(booking["starts_at"])
+        b_end = b_start + timedelta(minutes=booking["duration"])
+        if _overlap(b_start, b_end, start, end):
+            return "Время пересекается с другой вашей записью"
+        if b_start.date() == start.date():
             same_day += 1
-    if same_day >= 3:
-        return False, "Не более 3 занятий в день"
-    if c["booked"] > c["capacity"]:
-        return False, "Свободных мест нет"
+    if same_day >= MAX_BOOKINGS_PER_DAY:
+        return "Не более 3 занятий в день"
+    return None
+
+
+def _check_free_places(cls):
+    """Есть ли свободные места в зале?"""
+    if cls["booked"] > cls["capacity"]:
+        return "Свободных мест нет"
+    return None
+
+
+def book_class(client_id, class_id, now=None):
+    """Запись клиента на занятие. Возвращает (успех, сообщение).
+
+    Проверки идут по порядку и останавливаются на первой ошибке.
+    """
+    now = now or datetime.now()
+    cls = db.get_class(class_id)
+    problem = (_check_class_open(cls, now)
+               or _check_client_exists(client_id)
+               or _check_client_schedule(client_id, cls)
+               or _check_free_places(cls))
+    if problem:
+        return False, problem
     db.add_booking(client_id, class_id, now.strftime(FMT))
     return True, "Запись подтверждена"
 
 
 def cancel_booking(booking_id, client_id=None):
-    b = db.get_booking(booking_id)
-    if b is None:
+    """Отмена записи: статус меняется на «Отменена»."""
+    booking = db.get_booking(booking_id)
+    if booking is None:
         return False, "Запись не найдена"
-    if b["status"] == "Отменена":
+    if booking["status"] == "Отменена":
         return False, "Запись уже отменена"
     db.set_booking_status(booking_id, "Отменена")
     return True, "Запись отменена"
 
 
-def save_class(data, class_id=None):
-    """Добавление (class_id=None) или изменение занятия. Возвращает (успех, сообщение)."""
-    title = data.get("title")
-    if not title or not title.strip():
-        return False, "Введите название занятия"
+# ---------------------------------------------------------------- управление занятиями
+def _parse_class_form(form):
+    """Разбор формы занятия. Возвращает (поля, None) или (None, текст ошибки)."""
+    title = (form.get("title") or "").strip()
+    if not title:
+        return None, "Введите название занятия"
     try:
-        dur = int(data.get("duration", ""))
+        duration = int(form.get("duration", ""))
     except ValueError:
-        return False, "Длительность должна быть числом"
-    if not validate_duration(dur):
-        return False, "Длительность должна быть от 15 до 180 минут"
+        return None, "Длительность должна быть числом"
+    if not validate_duration(duration):
+        return None, "Длительность должна быть от 15 до 180 минут"
     try:
-        start = datetime.strptime(data.get("starts_at", "").replace("T", " "), FMT)
+        start = _parse(form.get("starts_at", "").replace("T", " "))
     except ValueError:
-        return False, "Неверная дата или время"
-    trainer_id = int(data["trainer_id"])
-    hall_id = int(data["hall_id"])
-    end = start + timedelta(minutes=dur)
-    tmp = db.get_schedule()
-    for other in tmp:
-        if class_id is not None and other["id"] == class_id:
+        return None, "Неверная дата или время"
+    return {"title": title, "duration": duration, "start": start,
+            "trainer_id": int(form["trainer_id"]), "hall_id": int(form["hall_id"])}, None
+
+
+def _conflict_with(other, fields, end):
+    """Конфликт нового/изменяемого занятия с одним существующим занятием."""
+    same_trainer = other["trainer_id"] == fields["trainer_id"]
+    same_hall = other["hall_id"] == fields["hall_id"]
+    if not (same_trainer or same_hall):
+        return None
+    o_start = _parse(other["starts_at"])
+    o_end = o_start + timedelta(minutes=other["duration"])
+    if not _overlap(o_start, o_end, fields["start"], end):
+        return None
+    return "Тренер занят в это время" if same_trainer else "Зал занят в это время"
+
+
+def _find_conflict(fields, class_id):
+    """Первый конфликт по тренеру или залу среди остальных занятий."""
+    end = fields["start"] + timedelta(minutes=fields["duration"])
+    for other in db.get_schedule():
+        if other["id"] == class_id:      # само изменяемое занятие не считаем
             continue
-        if other["trainer_id"] == trainer_id or other["hall_id"] == hall_id:
-            s = datetime.strptime(other["starts_at"], FMT)
-            e = s + timedelta(minutes=other["duration"])
-            if s < end and start < e:
-                if other["trainer_id"] == trainer_id:
-                    return False, "Тренер занят в это время"
-                else:
-                    return False, "Зал занят в это время"
+        error = _conflict_with(other, fields, end)
+        if error:
+            return error
+    return None
+
+
+def save_class(form, class_id=None):
+    """Добавление (class_id=None) или изменение занятия. Возвращает (успех, сообщение)."""
+    fields, error = _parse_class_form(form)
+    if error is None:
+        error = _find_conflict(fields, class_id)
+    if error:
+        return False, error
+    values = (fields["title"], fields["duration"], fields["start"].strftime(FMT),
+              fields["trainer_id"], fields["hall_id"])
     if class_id is None:
-        db.add_class(title.strip(), dur, start.strftime(FMT), trainer_id, hall_id)
+        db.add_class(*values)
     else:
-        db.update_class(class_id, title.strip(), dur, start.strftime(FMT), trainer_id, hall_id)
+        db.update_class(class_id, *values)
     return True, "Занятие сохранено"
